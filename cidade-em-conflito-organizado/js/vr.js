@@ -75,6 +75,15 @@
     // Mantém o personagem olhando para onde já olhava.
     if (readHead()) { turn = player.yaw - headE.y; tilt = 0; recenterPending = false; }
   }
+  // Centralizar pelo aplicativo (toque duplo na tela ou botão de volume):
+  // a direção para onde a cabeça está olhando vira a frente do jogo.
+  VR.recenter = function () {
+    headReady = false;
+    if (readHead()) {
+      turn = player.yaw - headE.y; tilt = -headE.x; recenterPending = false;
+    } else recenterPending = true;
+    if (typeof centerMsg === 'function') centerMsg('CENTRALIZADO', 1.2);
+  };
 
   /* Chamado pelo loop do jogo antes de atualizar o jogador. */
   VR.update = function (dt) {
@@ -129,7 +138,7 @@
       text(state === 'ended' ? $('endTitle').textContent : 'CIDADE EM CONFLITO', 512, 435, 50, '#ffb020');
       text(pad() ? 'Aperte ✕ para jogar' : 'Aperte um botão do controle', 512, 525, 36);
       text('SHARE + direcional: ajustar lentes', 512, 590, 28, '#aab6cc');
-      text('◀ centrar · SHARE + △: câmera (' + LOOK_NAMES[cfg.look] + ')', 512, 635, 24, '#aab6cc');
+      text('◀ / toque duplo / volume+: centralizar · SHARE + △: câmera (' + LOOK_NAMES[cfg.look] + ')', 512, 635, 22, '#aab6cc');
       if (VR.active && cfg.look !== 2 && !orient)
         text('SEM GIROSCÓPIO: abra no Chrome e permita Sensores de movimento', 512, 700, 26, '#ff8a70');
     }
