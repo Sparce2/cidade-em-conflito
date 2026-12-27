@@ -11,6 +11,7 @@
     Object.assign(cfg, window.APP_CFG);
     mouseSens = cfg.sens; invertY = cfg.invertY > 0.5;
     if (!cfg.shadows) sun.castShadow = false;
+    else if (cfg.quality >= 3) { sun.shadow.mapSize.set(4096, 4096); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
   }
   EYE_TAN = Math.tan(cfg.fov * Math.PI / 360); IPD = cfg.ipd / 1000;
   var LOOK_NAMES = ['giroscópio + controle', 'só giroscópio', 'só controle'];
@@ -120,8 +121,9 @@
   var size = new THREE.Vector2(), basePos = new THREE.Vector3(), right = new THREE.Vector3();
   VR.render = function () {
     if (!targets) {
-      var s = Math.min(1280, Math.round(window.innerHeight * pixelRatio()));
-      targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: 2, type: THREE.HalfFloatType }); });
+      var s = Math.min(2560, renderer.capabilities.maxTextureSize,
+        Math.round(window.innerHeight * (window.devicePixelRatio || 1) * [0.7, 0.85, 1, 1.25, 1.5][Math.round(cfg.quality)]));
+      targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: cfg.quality >= 3 ? 4 : 2, type: THREE.HalfFloatType }); });
     }
     var now = performance.now();
     if (now - hudAt > 66) { hudAt = now; drawHud(); }
@@ -175,12 +177,22 @@
   /* ---------- controle PS4 (Gamepad API, mapeamento padrão) ---------- */
   var BTN = { CROSS: 0, CIRCLE: 1, SQUARE: 2, TRIANGLE: 3, L1: 4, R1: 5, L2: 6, R2: 7, SHARE: 8, OPTIONS: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
   var prev = [], moved = false;
+  var ACTIONS = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15];
+  /* Ajustes > Botões: cfg['b' + ação] = posição, em ACTIONS, do botão físico escolhido. */
+  function remap(raw) {
+    var out = raw.slice();
+    ACTIONS.forEach(function (action, i) {
+      var chosen = cfg['b' + action];
+      out[action] = raw[ACTIONS[chosen === undefined ? i : Math.round(chosen)]];
+    });
+    return out;
+  }
   function pad() {
     var list = navigator.getGamepads ? navigator.getGamepads() : [];
     for (var i = 0; i < list.length; i++) if (list[i] && list[i].connected) return list[i];
     return null;
   }
-  function axis(v) { return Math.abs(v) < 0.15 ? 0 : v; }
+  function axis(v) { return Math.abs(v) < (cfg.deadzone === undefined ? 0.15 : cfg.deadzone / 100) ? 0 : v; }
 
   function pollPad(dt) {
     var p = pad();
@@ -188,17 +200,22 @@
       if (prev.length) { prev = []; firing = aiming = touchCrouch = jumpHeld = false; stickVec.x = stickVec.y = 0; }
       return;
     }
-    var now = p.buttons.map(function (b) { return b.pressed || b.value > 0.4; });
+    var raw = p.buttons.map(function (b) { return b.pressed || b.value > 0.4; });
+    var playing = state === 'playing';
+    // Calibração (SHARE) e menus usam os botões físicos; a partida usa o remapeamento.
+    var now = playing && !raw[BTN.SHARE] ? remap(raw) : raw.slice();
+    if (!playing && cfg.confirm === 1) { now[0] = raw[1]; now[1] = raw[0]; }
     function down(i) { return now[i] && !prev[i]; }
     function up(i) { return !now[i] && prev[i]; }
 
     // Analógico esquerdo anda (até o fim = correr).
-    var x = axis(p.axes[0]), y = axis(p.axes[1]);
+    var l = cfg.swapSticks ? 2 : 0, r = 2 - l;
+    var x = axis(p.axes[l]), y = axis(p.axes[l + 1]);
     if (x || y) { stickVec.x = x; stickVec.y = y; moved = true; }
     else if (moved) { stickVec.x = stickVec.y = 0; moved = false; }
 
     // Analógico direito gira. Em VR, só na horizontal: a cabeça cuida do resto.
-    var rx = axis(p.axes[2]), ry = axis(p.axes[3]);
+    var rx = axis(p.axes[r]), ry = axis(p.axes[r + 1]);
     if (state === 'playing') {
       var speed = 2.8 * mouseSens * (aiming ? 0.45 : 1) * dt;
       if (VR.active && useGyro()) {
@@ -225,8 +242,8 @@
     if (state === 'playing') {
       if (down(BTN.R2)) { audioInit(); firing = true; }
       if (up(BTN.R2)) firing = false;
-      if (down(BTN.L2)) aiming = true;
-      if (up(BTN.L2)) aiming = false;
+      if (down(BTN.L2)) aiming = cfg.aimToggle ? !aiming : true;
+      if (up(BTN.L2) && !cfg.aimToggle) aiming = false;
       if (down(BTN.CROSS)) { jumpBufferT = 0.13; jumpHeld = true; }
       if (up(BTN.CROSS)) jumpHeld = false;
       if (down(BTN.CIRCLE)) touchCrouch = true;
@@ -251,7 +268,7 @@
   }
 
   /* ---------- entrar / sair ---------- */
-  function pixelRatio() { return Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][Math.round(cfg.quality)]); }
+  function pixelRatio() { return Math.min(window.devicePixelRatio || 1, cfg.quality < 2 ? 1.5 : 3); }
   var btn = document.getElementById('btnVR'), exit = document.getElementById('btnVRExit');
   var oldRatio = 1;
   function enter() {
