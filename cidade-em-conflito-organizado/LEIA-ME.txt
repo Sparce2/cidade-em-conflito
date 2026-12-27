@@ -1,0 +1,17 @@
+CIDADE EM CONFLITO — PROJETO ORGANIZADO
+
+Como abrir:
+1. Extraia a pasta do ZIP.
+2. Abra a pasta cidade-em-conflito-organizado no VS Code.
+3. No VS Code, abra o index.html com a extensão Live Server (Go Live).
+   Use um servidor local para o navegador carregar recursos do jogo corretamente.
+
+Arquivos:
+- index.html: estrutura da página e interface.
+- css/estilo.css: estilos visuais.
+- js/jogo.js: lógica principal do jogo.
+- js/online.js: sistema multiplayer.
+- backup/jogo-original.html: cópia intacta do arquivo original.
+- modelos/: coloque aqui os modelos 3D .glb.
+
+Importante: a biblioteca Three.js embutida no HTML original foi mantida.
