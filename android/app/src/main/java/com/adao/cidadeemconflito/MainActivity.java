@@ -93,9 +93,13 @@ public class MainActivity extends Activity implements SensorEventListener {
         double roll = Math.toDegrees(orientation[2]);
 
         // Converte para o padrão deviceorientation do navegador.
+        // Atenção aos sinais: no Android o pitch é o contrário do beta
+        // do navegador (celular em pé: pitch -90, beta +90) e o roll
+        // tem o mesmo sinal do gamma. Com os sinais trocados a imagem
+        // do VR ficava de cabeça para baixo.
         double alpha = (360.0 - azimuth) % 360.0;
-        double beta = pitch;
-        double gamma = -roll;
+        double beta = -pitch;
+        double gamma = roll;
 
         String js = String.format(Locale.US,
                 "(function(a,b,g){"
