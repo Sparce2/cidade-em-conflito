@@ -6,7 +6,11 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
+import android.view.GestureDetector;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.widget.Toast;
 import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -42,6 +46,20 @@ public class MainActivity extends Activity implements SensorEventListener {
         web.setWebChromeClient(new WebChromeClient());
         setContentView(web);
         web.loadUrl("file:///android_asset/game/index.html");
+
+        // Toque duplo na tela centraliza a visão do VR.
+        final GestureDetector gestures = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDoubleTap(MotionEvent e) {
+                        recenterVr();
+                        return true;
+                    }
+                });
+        web.setOnTouchListener((v, e) -> {
+            gestures.onTouchEvent(e);
+            return false; // não bloqueia os toques do jogo
+        });
 
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         if (sensors != null) {
@@ -113,6 +131,24 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    /** Centraliza a visão: a direção atual da cabeça vira a frente. */
+    private void recenterVr() {
+        web.evaluateJavascript(
+                "window.VR&&VR.recenter&&VR.recenter();", null);
+        Toast.makeText(this, "Visão centralizada", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // Botão de volume para cima também centraliza (útil com o
+        // celular já encaixado no VR One Plus).
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            recenterVr();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
