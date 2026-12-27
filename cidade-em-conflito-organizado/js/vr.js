@@ -24,14 +24,51 @@
   /* ---------- giroscópio ---------- */
   var zee = new THREE.Vector3(0, 0, 1), eul = new THREE.Euler(), q0 = new THREE.Quaternion();
   var q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
-  var headQ = new THREE.Quaternion(), headE = new THREE.Euler(0, 0, 0, 'YXZ');
-  window.addEventListener('deviceorientation', function (e) { if (e.alpha !== null) orient = e; });
+  var headQ = new THREE.Quaternion(), tmpQ = new THREE.Quaternion(), headReady = false, headE = new THREE.Euler(0, 0, 0, 'YXZ');
+  /* Aceita todas as fontes do sensor: alguns Androids só mandam
+     deviceorientationabsolute, outros mandam alpha vazio (sem bússola)
+     mas com beta/gamma válidos, e dentro de alguns apps só o
+     devicemotion chega. Antes, alpha vazio = câmera parada. */
+  var lastAlpha = 0, gotAbsolute = false, lastMotionT = 0;
+  function onOrient(e, absolute) {
+    if (e.beta === null && e.gamma === null && e.alpha === null) return;
+    if (gotAbsolute && !absolute) return; // absoluto tem prioridade
+    if (absolute) gotAbsolute = true;
+    if (e.alpha !== null && e.alpha !== undefined) lastAlpha = e.alpha;
+    orient = {
+      alpha: (e.alpha === null || e.alpha === undefined) ? lastAlpha : e.alpha,
+      beta: e.beta || 0,
+      gamma: e.gamma || 0
+    };
+    VR.sensor = absolute ? 'absoluto' : 'relativo';
+  }
+  window.addEventListener('deviceorientationabsolute', function (e) { onOrient(e, true); });
+  window.addEventListener('deviceorientation', function (e) { onOrient(e, false); });
+  window.addEventListener('devicemotion', function (e) {
+    var rr = e.rotationRate;
+    if (!rr || (rr.alpha === null && rr.beta === null && rr.gamma === null)) return;
+    var now = performance.now(), dt = lastMotionT ? Math.min(0.1, (now - lastMotionT) / 1000) : 0;
+    lastMotionT = now;
+    if (orient && VR.sensor !== 'movimento') {
+      // Com orientação válida, o movimento só completa o alpha que falta.
+      lastAlpha = (lastAlpha - (rr.alpha || 0) * dt + 360) % 360;
+      return;
+    }
+    // Sem orientação nenhuma: integra a velocidade de giro (graus/s).
+    if (!orient) orient = { alpha: lastAlpha, beta: 90, gamma: 0 };
+    orient.alpha = lastAlpha = (orient.alpha - (rr.alpha || 0) * dt + 360) % 360;
+    orient.beta = Math.max(-180, Math.min(180, orient.beta + (rr.beta || 0) * dt));
+    orient.gamma = Math.max(-90, Math.min(90, orient.gamma + (rr.gamma || 0) * dt));
+    VR.sensor = 'movimento';
+  });
   function readHead() {
     if (!orient) return false;
     var r = Math.PI / 180;
     var angle = (screen.orientation ? screen.orientation.angle : window.orientation || 0) * r;
     eul.set(orient.beta * r, orient.alpha * r, -orient.gamma * r, 'YXZ');
-    headQ.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -angle));
+    tmpQ.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -angle));
+    if (!headReady) { headQ.copy(tmpQ); headReady = true; }
+    else headQ.slerp(tmpQ, 0.55); // suaviza tremida sem atrasar a cabeça
     headE.setFromQuaternion(headQ, 'YXZ');
     return true;
   }
@@ -39,6 +76,15 @@
     // Mantém o personagem olhando para onde já olhava.
     if (readHead()) { turn = player.yaw - headE.y; tilt = 0; recenterPending = false; }
   }
+  // Centralizar pelo aplicativo (toque duplo na tela ou botão de volume):
+  // a direção para onde a cabeça está olhando vira a frente do jogo.
+  VR.recenter = function () {
+    headReady = false;
+    if (readHead()) {
+      turn = player.yaw - headE.y; tilt = -headE.x; recenterPending = false;
+    } else recenterPending = true;
+    if (typeof centerMsg === 'function') centerMsg('CENTRALIZADO', 1.2);
+  };
 
   /* Chamado pelo loop do jogo antes de atualizar o jogador. */
   VR.update = function (dt) {
@@ -93,7 +139,9 @@
       text(state === 'ended' ? $('endTitle').textContent : 'CIDADE EM CONFLITO', 512, 435, 50, '#ffb020');
       text(pad() ? 'Aperte ✕ para jogar' : 'Aperte um botão do controle', 512, 525, 36);
       text('SHARE + direcional: ajustar lentes', 512, 590, 28, '#aab6cc');
-      text('◀ centrar · SHARE + △: câmera (' + LOOK_NAMES[cfg.look] + ')', 512, 635, 24, '#aab6cc');
+      text('◀ / toque duplo / volume+: centralizar · SHARE + △: câmera (' + LOOK_NAMES[cfg.look] + ')', 512, 635, 22, '#aab6cc');
+      if (VR.active && cfg.look !== 2 && !orient)
+        text('SEM GIROSCÓPIO: abra no Chrome e permita Sensores de movimento', 512, 700, 26, '#ff8a70');
     }
     hudTex.needsUpdate = true;
   }
@@ -273,8 +321,9 @@
   var oldRatio = 1;
   function enter() {
     audioInit();
-    var D = window.DeviceOrientationEvent;
+    var D = window.DeviceOrientationEvent, M = window.DeviceMotionEvent;
     if (D && D.requestPermission) D.requestPermission().catch(function () {});
+    if (M && M.requestPermission) M.requestPermission().catch(function () {});
     var el = document.documentElement;
     if (el.requestFullscreen) el.requestFullscreen().then(function () {
       if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
