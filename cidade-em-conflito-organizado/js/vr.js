@@ -1,0 +1,275 @@
+'use strict';
+/* Modo VR (tela dividida + giroscópio) e controle PS4.
+   Carregado depois de jogo.js e usa as variáveis globais do jogo. */
+(function () {
+  var EYE_TAN = 1.2, IPD = 0.064, SCREEN_TO_LENS = 42;
+  var cfg = { lens: 63, dist: 1 };
+  try { Object.assign(cfg, JSON.parse(localStorage.getItem('vrCfg') || '{}')); } catch (e) {}
+  function saveCfg() { try { localStorage.setItem('vrCfg', JSON.stringify(cfg)); } catch (e) {} }
+
+  var VR = window.VR = { active: false };
+  var orient = null, turn = 0, recenterPending = true;
+
+  /* ---------- giroscópio ---------- */
+  var zee = new THREE.Vector3(0, 0, 1), eul = new THREE.Euler(), q0 = new THREE.Quaternion();
+  var q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+  var headQ = new THREE.Quaternion(), headE = new THREE.Euler(0, 0, 0, 'YXZ');
+  window.addEventListener('deviceorientation', function (e) { if (e.alpha !== null) orient = e; });
+  function readHead() {
+    if (!orient) return false;
+    var r = Math.PI / 180;
+    var angle = (screen.orientation ? screen.orientation.angle : window.orientation || 0) * r;
+    eul.set(orient.beta * r, orient.alpha * r, -orient.gamma * r, 'YXZ');
+    headQ.setFromEuler(eul).multiply(q1).multiply(q0.setFromAxisAngle(zee, -angle));
+    headE.setFromQuaternion(headQ, 'YXZ');
+    return true;
+  }
+  function recenter() {
+    // Mantém o personagem olhando para onde já olhava.
+    if (readHead()) { turn = player.yaw - headE.y; recenterPending = false; }
+  }
+
+  /* Chamado pelo loop do jogo antes de atualizar o jogador. */
+  VR.update = function (dt) {
+    pollPad(dt);
+    if (!VR.active || !readHead()) return;
+    if (recenterPending) recenter();
+    player.yaw = yawTarget = headE.y + turn;
+    player.pitch = pitchTarget = Math.max(-1.35, Math.min(1.35, headE.x));
+  };
+
+  /* ---------- HUD em 3D ---------- */
+  var cv = document.createElement('canvas'); cv.width = cv.height = 1024;
+  var g = cv.getContext('2d');
+  var hudTex = new THREE.CanvasTexture(cv); hudTex.colorSpace = THREE.SRGBColorSpace;
+  var hud = new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+  hud.position.set(0, 0, -1.6); hud.renderOrder = 999; hud.visible = false;
+  camera.add(hud);
+  var hudAt = 0;
+
+  function text(s, x, y, size, color, align) {
+    g.font = '700 ' + size + 'px sans-serif'; g.textAlign = align || 'center';
+    g.lineWidth = size / 7; g.strokeStyle = 'rgba(0,0,0,.75)'; g.strokeText(s, x, y);
+    g.fillStyle = color || '#fff'; g.fillText(s, x, y);
+  }
+  function box(y, h) {
+    g.fillStyle = 'rgba(16,20,30,.82)';
+    g.beginPath(); g.roundRect(162, y, 700, h, 40); g.fill();
+  }
+  function drawHud() {
+    g.clearRect(0, 0, 1024, 1024);
+    if (state === 'playing' && player.alive) {
+      g.strokeStyle = '#fff'; g.lineWidth = 4;
+      g.beginPath(); g.arc(512, 512, 10, 0, 7); g.stroke();
+      text('VIDA ' + Math.ceil(player.hp), 230, 760, 38, player.hp <= 30 ? '#ff6b60' : '#fff', 'left');
+      text('ESCUDO ' + Math.ceil(Math.max(0, player.shieldHp)), 230, 810, 32, '#7ee7ff', 'left');
+      text(player.reloading ? 'RECARREGANDO' : player.ammo + ' / ' + player.reserve, 794, 760, 38, '#ffd27a', 'right');
+      text($('energyTxt').textContent, 794, 810, 24, '#c9b6ff', 'right');
+      text($('timer').textContent + '   você ' + player.kills + ' · líder ' + $('leadKills').textContent, 512, 215, 32);
+      g.globalAlpha = 0.85; g.drawImage($('minimap'), 447, 830, 130, 130); g.globalAlpha = 1;
+      if (centerMsgT > 0) text(centerMsgEl.textContent, 512, 400, 30, '#ffb020');
+      if (vinT > 0) { g.strokeStyle = 'rgba(255,40,40,' + Math.min(0.8, vinT * 1.5) + ')'; g.lineWidth = 26; g.strokeRect(180, 180, 664, 664); }
+      if (hitT > 0) text('✕', 512, 528, 46, '#ff5252');
+    } else if (state === 'playing') {
+      box(410, 190); text('VOCÊ CAIU', 512, 490, 58, '#ff7a70');
+      text('voltando em ' + Math.max(0, Math.ceil(player.respawnT)) + 's', 512, 555, 34);
+    } else if (state === 'paused') {
+      box(360, 300); text('PAUSADO', 512, 440, 60);
+      text('✕ ou OPTIONS: continuar', 512, 520, 34); text('○: voltar ao menu', 512, 575, 34);
+    } else {
+      box(350, 330);
+      text(state === 'ended' ? $('endTitle').textContent : 'CIDADE EM CONFLITO', 512, 435, 50, '#ffb020');
+      text(pad() ? 'Aperte ✕ para jogar' : 'Aperte um botão do controle', 512, 525, 36);
+      text('SHARE + direcional: ajustar lentes', 512, 590, 28, '#aab6cc');
+      text('direcional ◀: recentralizar', 512, 635, 28, '#aab6cc');
+    }
+    hudTex.needsUpdate = true;
+  }
+
+  /* ---------- estéreo + distorção das lentes ---------- */
+  var targets = null, lensScene = new THREE.Scene(), lensCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  var lensMat = new THREE.ShaderMaterial({
+    uniforms: { map: { value: null }, view: { value: new THREE.Vector2() }, center: { value: new THREE.Vector2() }, k: { value: new THREE.Vector2() } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: [
+      'uniform sampler2D map; uniform vec2 view; uniform vec2 center; uniform vec2 k; varying vec2 vUv;',
+      'void main(){',
+      '  vec2 p = (vUv * view - center) / ' + SCREEN_TO_LENS.toFixed(1) + ';',
+      '  float r2 = dot(p, p);',
+      '  vec2 t = 0.5 + p * (1.0 + k.x * r2 + k.y * r2 * r2) / ' + (2 * EYE_TAN).toFixed(2) + ';',
+      '  if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }',
+      '  gl_FragColor = texture2D(map, t);',
+      '  #include <tonemapping_fragment>',
+      '  #include <colorspace_fragment>',
+      '}'].join('\n'),
+    depthTest: false, depthWrite: false
+  });
+  lensScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lensMat));
+
+  var size = new THREE.Vector2(), basePos = new THREE.Vector3(), right = new THREE.Vector3();
+  VR.render = function () {
+    if (!targets) {
+      var s = Math.min(1280, Math.round(window.innerHeight * Math.min(window.devicePixelRatio || 1, 2)));
+      targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: 2, type: THREE.HalfFloatType }); });
+    }
+    var now = performance.now();
+    if (now - hudAt > 66) { hudAt = now; drawHud(); }
+
+    var inGame = state === 'playing' || state === 'paused';
+    var fov = camera.fov, aspect = camera.aspect, rz = camera.rotation.z, gunX = gunGrp.position.x, gunVisible = gunGrp.visible;
+    // Nos menus a câmera também segue a cabeça.
+    if (orient) {
+      if (!inGame) { camera.position.set(player.pos.x, 7, player.pos.z); camera.rotation.set(headE.x, headE.y + turn, headE.z); }
+      else camera.rotation.z = headE.z;
+    }
+    var zoom = aiming && curWeapon === 3 && state === 'playing' ? 2.5 : 1;
+    camera.fov = 2 * Math.atan(EYE_TAN / zoom) * 180 / Math.PI; camera.aspect = 1; camera.updateProjectionMatrix();
+    gunGrp.visible = state === 'playing' && player.alive && zoom === 1;
+
+    basePos.copy(camera.position);
+    right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    for (var i = 0; i < 2; i++) {
+      var shift = (i ? 0.5 : -0.5) * IPD;
+      camera.position.copy(basePos).addScaledVector(right, shift);
+      // Arma e HUD são filhos da câmera: compensar para terem profundidade.
+      gunGrp.position.x = gunX - shift; hud.position.x = -shift;
+      hud.visible = true;
+      renderer.shadowMap.autoUpdate = i === 0;
+      renderer.setRenderTarget(targets[i]);
+      renderer.render(scene, camera);
+    }
+    hud.visible = false;
+    renderer.shadowMap.autoUpdate = true;
+    camera.position.copy(basePos); camera.rotation.z = rz; camera.fov = fov; camera.aspect = aspect; camera.updateProjectionMatrix();
+    gunGrp.position.x = gunX; gunGrp.visible = gunVisible;
+
+    renderer.setRenderTarget(null);
+    renderer.getSize(size);
+    var halfMm = size.x / 150 * 25.4 / 2, hMm = size.y / 150 * 25.4;
+    renderer.setScissorTest(true);
+    for (var e = 0; e < 2; e++) {
+      renderer.setViewport(e * size.x / 2, 0, size.x / 2, size.y);
+      renderer.setScissor(e * size.x / 2, 0, size.x / 2, size.y);
+      lensMat.uniforms.map.value = targets[e].texture;
+      lensMat.uniforms.view.value.set(halfMm, hMm);
+      lensMat.uniforms.center.value.set(e ? cfg.lens / 2 : halfMm - cfg.lens / 2, hMm / 2);
+      lensMat.uniforms.k.value.set(0.34 * cfg.dist, 0.55 * cfg.dist);
+      renderer.render(lensScene, lensCam);
+    }
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, size.x, size.y);
+  };
+
+  /* ---------- controle PS4 (Gamepad API, mapeamento padrão) ---------- */
+  var BTN = { CROSS: 0, CIRCLE: 1, SQUARE: 2, TRIANGLE: 3, L1: 4, R1: 5, L2: 6, R2: 7, SHARE: 8, OPTIONS: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+  var prev = [], moved = false;
+  function pad() {
+    var list = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].connected) return list[i];
+    return null;
+  }
+  function axis(v) { return Math.abs(v) < 0.15 ? 0 : v; }
+
+  function pollPad(dt) {
+    var p = pad();
+    if (!p) {
+      if (prev.length) { prev = []; firing = aiming = touchCrouch = jumpHeld = false; stickVec.x = stickVec.y = 0; }
+      return;
+    }
+    var now = p.buttons.map(function (b) { return b.pressed || b.value > 0.4; });
+    function down(i) { return now[i] && !prev[i]; }
+    function up(i) { return !now[i] && prev[i]; }
+
+    // Analógico esquerdo anda (até o fim = correr).
+    var x = axis(p.axes[0]), y = axis(p.axes[1]);
+    if (x || y) { stickVec.x = x; stickVec.y = y; moved = true; }
+    else if (moved) { stickVec.x = stickVec.y = 0; moved = false; }
+
+    // Analógico direito gira. Em VR, só na horizontal: a cabeça cuida do resto.
+    var rx = axis(p.axes[2]), ry = axis(p.axes[3]);
+    if (state === 'playing') {
+      var speed = 2.8 * mouseSens * (aiming ? 0.45 : 1) * dt;
+      if (VR.active && orient) turn -= rx * speed;
+      else {
+        yawTarget -= rx * speed;
+        pitchTarget = Math.max(-1.35, Math.min(1.35, pitchTarget - (invertY ? -ry : ry) * speed * 0.7));
+      }
+    }
+
+    if (now[BTN.SHARE]) { // calibração das lentes
+      if (down(BTN.LEFT)) cfg.lens = Math.max(54, cfg.lens - 1);
+      if (down(BTN.RIGHT)) cfg.lens = Math.min(74, cfg.lens + 1);
+      if (down(BTN.UP)) cfg.dist = Math.min(1.6, cfg.dist + 0.1);
+      if (down(BTN.DOWN)) cfg.dist = Math.max(0, cfg.dist - 0.1);
+      saveCfg();
+      firing = false;
+    } else if (down(BTN.LEFT)) recenter();
+
+    if (state === 'playing') {
+      if (down(BTN.R2)) { audioInit(); firing = true; }
+      if (up(BTN.R2)) firing = false;
+      if (down(BTN.L2)) aiming = true;
+      if (up(BTN.L2)) aiming = false;
+      if (down(BTN.CROSS)) { jumpBufferT = 0.13; jumpHeld = true; }
+      if (up(BTN.CROSS)) jumpHeld = false;
+      if (down(BTN.CIRCLE)) touchCrouch = true;
+      if (up(BTN.CIRCLE)) touchCrouch = false;
+      if (down(BTN.SQUARE)) startReload();
+      if (down(BTN.TRIANGLE)) switchWeapon(nextWeaponIdx(1));
+      if (down(BTN.L3)) touchDash();
+      if (down(BTN.L1)) castPower(0);
+      if (down(BTN.R1)) castPower(1);
+      if (!now[BTN.SHARE]) {
+        if (down(BTN.UP)) castPower(2);
+        if (down(BTN.DOWN)) castPower(3);
+        if (down(BTN.RIGHT)) switchWeapon(nextWeaponIdx(-1));
+      }
+      if (down(BTN.R3)) castPower(4);
+      if (down(BTN.OPTIONS)) pauseGame();
+    } else if (state === 'paused') {
+      if (down(BTN.CROSS) || down(BTN.OPTIONS)) resumeGame();
+      else if (down(BTN.CIRCLE)) $('btnToMenu').click();
+    } else if (down(BTN.CROSS)) startMatch();
+    prev = now;
+  }
+
+  /* ---------- entrar / sair ---------- */
+  var btn = document.getElementById('btnVR'), exit = document.getElementById('btnVRExit');
+  var oldRatio = 1;
+  function enter() {
+    audioInit();
+    var D = window.DeviceOrientationEvent;
+    if (D && D.requestPermission) D.requestPermission().catch(function () {});
+    var el = document.documentElement;
+    if (el.requestFullscreen) el.requestFullscreen().then(function () {
+      if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+    }).catch(function () {});
+    if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {});
+    oldRatio = renderer.getPixelRatio();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    VR.active = true; recenterPending = true;
+    document.body.classList.add('vr');
+  }
+  function leave() {
+    VR.active = false;
+    document.body.classList.remove('vr');
+    renderer.setPixelRatio(oldRatio);
+    if (targets) { targets.forEach(function (t) { t.dispose(); }); targets = null; }
+    if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+  }
+  // Sem controle: tocar na tela começa a partida; segurar atira.
+  var view = document.getElementById('game');
+  view.addEventListener('pointerdown', function () {
+    if (!VR.active) return;
+    if (state === 'playing') firing = true;
+    else if (state === 'paused') resumeGame();
+    else startMatch();
+  });
+  ['pointerup', 'pointercancel'].forEach(function (n) {
+    view.addEventListener(n, function () { if (VR.active) firing = false; });
+  });
+  btn.addEventListener('click', enter);
+  exit.addEventListener('click', leave);
+  window.addEventListener('resize', function () { if (targets) { targets.forEach(function (t) { t.dispose(); }); targets = null; } });
+})();

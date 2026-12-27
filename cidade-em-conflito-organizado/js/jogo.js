@@ -3397,6 +3397,7 @@
       var dt = Math.min(0.05, now - lastT);
       lastT = now;
       try {
+        if (window.VR) VR.update(dt);
         if (state === 'playing') {
           matchClock += dt;
           matchTime -= dt;
@@ -3438,7 +3439,7 @@
         if (centerMsgT > 0) { centerMsgT -= dt; if (centerMsgT <= 0) centerMsgEl.style.opacity = 0; }
         if ((state === 'playing') && Math.floor(now * 8) !== Math.floor((now - dt) * 8)) { drawMinimap(); renderWeaponBar(); if (bigMapOn) drawMapOn($('bigMap').getContext('2d'), 640, true); }
         flash.material.opacity = Math.max(0, flash.material.opacity - dt * 16);
-        renderer.render(scene, camera);
+        if (window.VR && VR.active) VR.render(); else renderer.render(scene, camera);
       } catch (err) {
         var b = $('errBox');
         b.style.display = 'block';
