@@ -361,3 +361,48 @@ button, [role="button"] { min-height: 2rem; }
 body.vr #btnVRExit { display: block; }
 body.vr > *:not(#game):not(#btnVRExit):not(#errBox):not(script) { display: none !important; }
 body:has(#hud.on) #btnVR { display: none; }
+
+/* ---------- Menu inicial novo ---------- */
+#startScreen .panel {
+  background: linear-gradient(165deg, rgba(24,30,52,.94), rgba(9,12,22,.94) 55%, rgba(28,16,8,.94));
+  border-color: rgba(255,176,32,.35);
+  box-shadow: 0 24px 60px rgba(0,0,0,.6), 0 0 42px -18px var(--amber);
+}
+#startScreen .panel h1 { text-shadow: 0 3px 0 rgba(0,0,0,.55), 0 0 26px rgba(255,176,32,.35); }
+#startScreen .panel h1 em { text-shadow: 0 0 22px rgba(255,140,0,.65); }
+.heroTag { font-size: 16px; }
+.heroActions { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 10px; margin-top: 16px; }
+.heroBtn {
+  pointer-events: auto; cursor: pointer; font-family: inherit; text-align: left;
+  display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 12px 14px;
+  border-radius: 12px; border: 1px solid var(--line); color: #fff;
+  font-size: 19px; font-weight: 800; letter-spacing: .03em;
+  transition: transform .12s, filter .12s, box-shadow .12s;
+}
+.heroBtn span { display: flex; flex-direction: column; line-height: 1.15; }
+.heroBtn small { font-size: 11.5px; font-weight: 600; letter-spacing: .02em; opacity: .85; margin-top: 3px; }
+.heroBtn:hover { transform: translateY(-2px); filter: brightness(1.12); }
+.heroBtn:active { transform: translateY(0) scale(.985); }
+.heroPlay { background: linear-gradient(135deg, #ffc14d, #ff8a00); color: #221300; border-color: #ffd27a; box-shadow: 0 10px 26px -10px rgba(255,150,0,.8); }
+.heroVR { background: linear-gradient(135deg, #1f7ae0, #5b3df0); border-color: rgba(140,190,255,.6); box-shadow: 0 10px 26px -12px rgba(60,120,255,.9); }
+.heroOnline { background: linear-gradient(135deg, #12805c, #0d5c46); border-color: rgba(110,230,180,.5); box-shadow: 0 10px 26px -12px rgba(30,200,140,.8); }
+.matchSummary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+.sumCard { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: rgba(255,255,255,.05); min-width: 0; }
+.sumCard small { display: block; font-size: 9.5px; letter-spacing: .18em; color: #8d99b0; font-weight: 800; }
+.sumCard b { display: block; margin-top: 3px; font-size: 15px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.howto { margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.04); padding: 4px 14px 10px; }
+.howto summary { cursor: pointer; padding: 10px 0 6px; font-size: 13px; font-weight: 800; letter-spacing: .12em; color: var(--amber); }
+.howto .controls { margin-top: 6px; }
+@media (max-width: 620px) {
+  .heroActions { grid-template-columns: 1fr; }
+  .heroBtn { min-height: 58px; font-size: 17px; }
+  .matchSummary { grid-template-columns: 1fr 1fr; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #startScreen .panel { max-height: 96vh; padding: 14px 20px 12px; }
+  #startScreen .panel h1 { font-size: 34px; }
+  .heroTag { font-size: 13.5px; margin-top: 4px; }
+  .menuTabs { margin-top: 10px; padding-bottom: 8px; }
+  .heroActions { margin-top: 10px; }
+  .heroBtn { min-height: 52px; font-size: 16px; padding: 8px 12px; }
+}
