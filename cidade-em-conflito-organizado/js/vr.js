@@ -86,9 +86,58 @@
     if (typeof centerMsg === 'function') centerMsg('CENTRALIZADO', 1.2);
   };
 
+  /* ---------- menu dentro do VR ---------- */
+  var menuSel = 0, gazeT = 0, gazeItem = -1, stickNavT = 0;
+  function vrMenuOpen() { return VR.active && (state === 'menu' || state === 'ended'); }
+  function menuItems() {
+    return [
+      { label: state === 'ended' ? 'JOGAR DE NOVO' : 'JOGAR', value: 'solo · 20 abates' },
+      { label: 'MAPA', value: '◀ ' + MAP_INFO[currentMap].name + ' ▶' },
+      { label: 'ELEMENTO', value: '◀ ' + ELEMENTS[selElement].name + ' ▶' },
+      { label: 'CÂMERA', value: '◀ ' + LOOK_NAMES[cfg.look] + ' ▶' },
+      { label: 'CENTRALIZAR VISÃO', value: 'volume+ / toque duplo' }
+    ];
+  }
+  function menuMove(dir) {
+    var n = menuItems().length;
+    menuSel = (menuSel + dir + n) % n;
+    gazeT = 0; gazeItem = -1;
+    if (typeof tone === 'function') tone(520, 640, 0.06, 'sine', 0.12);
+  }
+  function menuChange(dir) {
+    if (menuSel === 1) {
+      setMap(currentMap === 'city' ? 'forest' : 'city');
+      if (typeof tone === 'function') tone(660, 990, 0.1, 'sine', 0.2);
+    } else if (menuSel === 2) {
+      var n = ELEMENTS.length;
+      selectElement((selElement + dir + n) % n);
+      if (typeof tone === 'function') tone(660, 990, 0.1, 'sine', 0.2);
+    } else if (menuSel === 3) {
+      cfg.look = (cfg.look + dir + 3) % 3;
+      recenterPending = true; saveCfg();
+      if (typeof centerMsg === 'function') centerMsg('CÂMERA: ' + LOOK_NAMES[cfg.look].toUpperCase(), 1.6);
+    } else menuConfirm();
+  }
+  function menuConfirm() {
+    if (menuSel === 0) startMatch();
+    else if (menuSel === 4) VR.recenter();
+    else menuChange(1);
+  }
+  /* Sem controle: inclinar a cabeça para cima/baixo escolhe o item e
+     segurar o olhar parado confirma (anel de progresso no centro). */
+  function updateGaze(dt) {
+    if (!vrMenuOpen() || pad() || !useGyro()) { gazeT = 0; gazeItem = -1; return; }
+    var pitch = headE.x + tilt;
+    var idx = Math.max(0, Math.min(menuItems().length - 1, Math.round((0.36 - pitch) / 0.18)));
+    if (idx !== gazeItem) { gazeItem = idx; menuSel = idx; gazeT = 0; return; }
+    gazeT += dt;
+    if (gazeT >= 1.5) { gazeT = 0; gazeItem = -1; menuConfirm(); }
+  }
+
   /* Chamado pelo loop do jogo antes de atualizar o jogador. */
   VR.update = function (dt) {
     pollPad(dt);
+    updateGaze(dt);
     if (!VR.active || cfg.look === 2 || !readHead()) return;
     if (recenterPending) recenter();
     player.yaw = yawTarget = headE.y + turn;
@@ -109,7 +158,8 @@
     var key = [state, player.alive, Math.ceil(player.hp), Math.ceil(player.shieldHp), player.ammo, player.reserve,
       player.reloading, Math.ceil(player.respawnT), player.kills, $('leadKills').textContent, $('timer').textContent,
       $('energyTxt').textContent, centerMsgT > 0 && centerMsgEl.textContent, Math.ceil(Math.max(0, vinT) * 4),
-      hitT > 0, !!pad(), !!orient, cfg.look, fps, state === 'playing' ? Math.floor(now / 250) : 0].join('|');
+      hitT > 0, !!pad(), !!orient, cfg.look, fps, menuSel, currentMap, selElement,
+      Math.round(gazeT * 8), state === 'playing' ? Math.floor(now / 250) : 0].join('|');
     if (key !== hudKey) { hudKey = key; drawHud(); }
   }
   /* Cenário parado não precisa recalcular a posição a cada quadro. */
@@ -153,13 +203,34 @@
       box(360, 300); text('PAUSADO', 512, 440, 60);
       text('✕ ou OPTIONS: continuar', 512, 520, 34); text('○: voltar ao menu', 512, 575, 34);
     } else {
-      box(350, 330);
-      text(state === 'ended' ? $('endTitle').textContent : 'CIDADE EM CONFLITO', 512, 435, 50, '#ffb020');
-      text(pad() ? 'Aperte ✕ para jogar' : 'Aperte um botão do controle', 512, 525, 36);
-      text('SHARE + direcional: ajustar lentes', 512, 590, 28, '#aab6cc');
-      text('◀ / toque duplo / volume+: centralizar · SHARE + △: câmera (' + LOOK_NAMES[cfg.look] + ')', 512, 635, 22, '#aab6cc');
+      // Menu principal dentro do VR: painel com opções selecionáveis.
+      box(150, 724);
+      text(state === 'ended' ? $('endTitle').textContent : 'CIDADE EM CONFLITO', 512, 238, 54, '#ffb020');
+      text('mata-mata · 20 abates em 5 min · mapa ' + MAP_INFO[currentMap].name + ' · elemento ' + ELEMENTS[selElement].name, 512, 282, 25, '#c6cede');
+      var items = menuItems();
+      items.forEach(function (it, i) {
+        var y = 356 + i * 82, sel = i === menuSel;
+        if (sel) {
+          g.fillStyle = 'rgba(255,176,32,.22)';
+          g.beginPath(); g.roundRect(212, y - 36, 600, 72, 18); g.fill();
+          g.strokeStyle = '#ffb020'; g.lineWidth = 4;
+          g.beginPath(); g.roundRect(212, y - 36, 600, 72, 18); g.stroke();
+        }
+        text((sel ? '▶ ' : '') + it.label, 248, y + 12, sel ? 38 : 33, sel ? '#ffffff' : '#c6cede', 'left');
+        text(it.value, 776, y + 10, 25, sel ? '#ffd27a' : '#8d99b0', 'right');
+      });
+      text(pad()
+        ? 'direcional/analógico: escolher · ◀ ▶: trocar · ✕: confirmar'
+        : 'incline a cabeça p/ escolher e segure o olhar p/ confirmar', 512, 792, 25, '#aab6cc');
+      text('SHARE + direcional: lentes · SHARE + △: câmera · volume+: centralizar', 512, 830, 22, '#8d99b0');
+      if (gazeT > 0) { // anel do olhar fixo
+        g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 7;
+        g.beginPath(); g.arc(512, 512, 34, 0, 7); g.stroke();
+        g.strokeStyle = '#ffb020';
+        g.beginPath(); g.arc(512, 512, 34, -Math.PI / 2, -Math.PI / 2 + Math.min(1, gazeT / 1.5) * Math.PI * 2); g.stroke();
+      }
       if (VR.active && cfg.look !== 2 && !orient)
-        text('SEM GIROSCÓPIO: abra no Chrome e permita Sensores de movimento', 512, 700, 26, '#ff8a70');
+        text('SEM GIROSCÓPIO: abra no Chrome e permita Sensores de movimento', 512, 880, 25, '#ff8a70');
     }
     hudTex.needsUpdate = true;
   }
@@ -328,6 +399,17 @@
       if (down(BTN.TRIANGLE)) { cfg.look = (cfg.look + 1) % 3; recenterPending = true; centerMsg('CÂMERA: ' + LOOK_NAMES[cfg.look].toUpperCase(), 2); }
       saveCfg();
       firing = false;
+    } else if (vrMenuOpen()) {
+      // Menu VR: direcional/analógico escolhe, ◀ ▶ troca o valor, ✕ confirma.
+      if (down(BTN.UP)) menuMove(-1);
+      if (down(BTN.DOWN)) menuMove(1);
+      if (down(BTN.LEFT)) menuChange(-1);
+      if (down(BTN.RIGHT)) menuChange(1);
+      stickNavT -= dt;
+      var sy = axis(p.axes[l + 1]), sx = axis(p.axes[l]);
+      if (stickNavT <= 0 && Math.abs(sy) > 0.55) { menuMove(sy > 0 ? 1 : -1); stickNavT = 0.28; }
+      else if (stickNavT <= 0 && Math.abs(sx) > 0.55) { menuChange(sx > 0 ? 1 : -1); stickNavT = 0.28; }
+      stickVec.x = stickVec.y = 0; moved = false;
     } else if (down(BTN.LEFT)) recenter();
 
     if (state === 'playing') {
@@ -354,7 +436,7 @@
     } else if (state === 'paused') {
       if (down(BTN.CROSS) || down(BTN.OPTIONS)) resumeGame();
       else if (down(BTN.CIRCLE)) $('btnToMenu').click();
-    } else if (down(BTN.CROSS)) startMatch();
+    } else if (down(BTN.CROSS)) { if (vrMenuOpen()) menuConfirm(); else startMatch(); }
     prev = now;
   }
 
@@ -398,4 +480,11 @@
   btn.addEventListener('click', enter);
   exit.addEventListener('click', leave);
   window.addEventListener('resize', function () { if (targets) { targets.forEach(function (t) { t.dispose(); }); targets = null; } });
+})();
+
+/* Menu inicial novo (js/menu.js), carregado junto com o VR. */
+(function () {
+  var sc = document.createElement('script');
+  sc.src = 'js/menu.js';
+  document.body.appendChild(sc);
 })();
