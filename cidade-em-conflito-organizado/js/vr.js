@@ -103,7 +103,24 @@
     new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
   hud.position.set(0, 0, -1.6); hud.renderOrder = 999; hud.visible = false;
   camera.add(hud);
-  var hudAt = 0;
+  var hudKey = '', frameNo = 0, fps = 0, fpsCount = 0, fpsAt = 0, frozen = false;
+  /* O HUD é uma textura grande: só redesenha e reenvia quando algo muda. */
+  function updateHud(now) {
+    var key = [state, player.alive, Math.ceil(player.hp), Math.ceil(player.shieldHp), player.ammo, player.reserve,
+      player.reloading, Math.ceil(player.respawnT), player.kills, $('leadKills').textContent, $('timer').textContent,
+      $('energyTxt').textContent, centerMsgT > 0 && centerMsgEl.textContent, Math.ceil(Math.max(0, vinT) * 4),
+      hitT > 0, !!pad(), !!orient, cfg.look, fps, state === 'playing' ? Math.floor(now / 250) : 0].join('|');
+    if (key !== hudKey) { hudKey = key; drawHud(); }
+  }
+  /* Cenário parado não precisa recalcular a posição a cada quadro. */
+  function freezeWorld() {
+    if (frozen) return;
+    frozen = true;
+    [cityGroup, forestGroup].forEach(function (group) {
+      group.updateMatrixWorld(true);
+      group.traverse(function (o) { o.matrixAutoUpdate = false; });
+    });
+  }
 
   function text(s, x, y, size, color, align) {
     g.font = '700 ' + size + 'px sans-serif'; g.textAlign = align || 'center';
@@ -116,6 +133,7 @@
   }
   function drawHud() {
     g.clearRect(0, 0, 1024, 1024);
+    if (fps) text(fps + ' FPS', 512, 170, 26, '#8ce99a');
     if (state === 'playing' && player.alive) {
       g.strokeStyle = '#fff'; g.lineWidth = 4;
       g.beginPath(); g.arc(512, 512, 10, 0, 7); g.stroke();
@@ -174,7 +192,11 @@
       targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: cfg.quality >= 3 ? 4 : 2, type: THREE.HalfFloatType }); });
     }
     var now = performance.now();
-    if (now - hudAt > 66) { hudAt = now; drawHud(); }
+    fpsCount++; frameNo++;
+    if (now - fpsAt >= 1000) { fps = cfg.fps ? Math.round(fpsCount * 1000 / (now - fpsAt)) : 0; fpsCount = 0; fpsAt = now; }
+    updateHud(now);
+    freezeWorld();
+    var economy = cfg.shadowRate === undefined || cfg.shadowRate > 0.5;
 
     var inGame = state === 'playing' || state === 'paused';
     var fov = camera.fov, aspect = camera.aspect, rz = camera.rotation.z, gunX = gunGrp.position.x, gunVisible = gunGrp.visible;
@@ -196,12 +218,17 @@
       // Arma e HUD são filhos da câmera: compensar para terem profundidade.
       gunGrp.position.x = gunX - shift; hud.position.x = -shift;
       hud.visible = true; hud.scale.setScalar(cfg.hud / 100);
-      renderer.shadowMap.autoUpdate = i === 0;
+      // Sombras uma vez por par de olhos (no modo econômico, a cada 3 quadros).
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = i === 0 && (!economy || frameNo % 3 === 0 || frameNo < 5);
+      // O segundo olho reaproveita as posições já calculadas.
+      if (i) { scene.matrixWorldAutoUpdate = false; camera.updateMatrixWorld(true); }
       renderer.setRenderTarget(targets[i]);
       renderer.render(scene, camera);
     }
     hud.visible = false;
     renderer.shadowMap.autoUpdate = true;
+    scene.matrixWorldAutoUpdate = true;
     camera.position.copy(basePos); camera.rotation.z = rz; camera.fov = fov; camera.aspect = aspect; camera.updateProjectionMatrix();
     gunGrp.position.x = gunX; gunGrp.visible = gunVisible;
 
