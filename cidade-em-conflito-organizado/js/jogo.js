@@ -3437,8 +3437,9 @@
         else vinEl.style.opacity = 0;
         if (dirT > 0) { dirT -= dt; if (dirT <= 0) dirEl.style.opacity = 0; }
         if (centerMsgT > 0) { centerMsgT -= dt; if (centerMsgT <= 0) centerMsgEl.style.opacity = 0; }
-        if ((state === 'playing') && Math.floor(now * 8) !== Math.floor((now - dt) * 8)) { drawMinimap(); renderWeaponBar(); if (bigMapOn) drawMapOn($('bigMap').getContext('2d'), 640, true); }
+        if ((state === 'playing') && Math.floor(now * 8) !== Math.floor((now - dt) * 8)) { drawMinimap(); if (!(window.VR && VR.active)) renderWeaponBar(); if (bigMapOn) drawMapOn($('bigMap').getContext('2d'), 640, true); }
         flash.material.opacity = Math.max(0, flash.material.opacity - dt * 16);
+        if (window.FX) FX.update(dt);
         if (window.VR && VR.active) VR.render(); else renderer.render(scene, camera);
       } catch (err) {
         var b = $('errBox');

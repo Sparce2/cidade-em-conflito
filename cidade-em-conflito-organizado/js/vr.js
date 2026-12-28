@@ -11,7 +11,7 @@
     Object.assign(cfg, window.APP_CFG);
     mouseSens = cfg.sens; invertY = cfg.invertY > 0.5;
     if (!cfg.shadows) sun.castShadow = false;
-    else if (cfg.quality >= 3) { sun.shadow.mapSize.set(4096, 4096); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    else if (cfg.quality >= 3) { sun.shadow.mapSize.set(4096, 4096); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } renderer.shadowMap.needsUpdate = true; }
   }
   EYE_TAN = Math.tan(cfg.fov * Math.PI / 360); IPD = cfg.ipd / 1000;
   var LOOK_NAMES = ['giroscópio + controle', 'só giroscópio', 'só controle'];
@@ -165,18 +165,37 @@
   }
 
   /* ---------- estéreo + distorção das lentes ---------- */
+  // Resolução dinâmica: cai um pouco quando a cena pesa e volta quando sobra folga.
+  var scale = 1, frames = 0, since = 0;
+  function autoResolution(now) {
+    frames++;
+    if (now - since < 700) return;
+    var rate = frames * 1000 / (now - since);
+    frames = 0; since = now;
+    if (cfg.dynRes !== undefined && cfg.dynRes < 0.5) scale = 1;
+    else if (rate < 48) scale = Math.max(0.6, scale - 0.1);
+    else if (rate > 56) scale = Math.min(1, scale + 0.05);
+    applyScale();
+  }
+  function applyScale() {
+    lensMat.uniforms.scale.value = scale;
+    (targets || []).forEach(function (t) {
+      var s = Math.round(t.width * scale);
+      t.viewport.set(0, 0, s, s); t.scissor.set(0, 0, s, s);
+    });
+  }
   var targets = null, lensScene = new THREE.Scene(), lensCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   var lensMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: null }, view: { value: new THREE.Vector2() }, center: { value: new THREE.Vector2() }, k: { value: new THREE.Vector2() } },
+    uniforms: { map: { value: null }, view: { value: new THREE.Vector2() }, center: { value: new THREE.Vector2() }, k: { value: new THREE.Vector2() }, scale: { value: 1 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: [
-      'uniform sampler2D map; uniform vec2 view; uniform vec2 center; uniform vec2 k; varying vec2 vUv;',
+      'uniform sampler2D map; uniform vec2 view; uniform vec2 center; uniform vec2 k; uniform float scale; varying vec2 vUv;',
       'void main(){',
       '  vec2 p = (vUv * view - center) / ' + SCREEN_TO_LENS.toFixed(1) + ';',
       '  float r2 = dot(p, p);',
       '  vec2 t = 0.5 + p * (1.0 + k.x * r2 + k.y * r2 * r2) / ' + (2 * EYE_TAN).toFixed(2) + ';',
       '  if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }',
-      '  gl_FragColor = texture2D(map, t);',
+      '  gl_FragColor = texture2D(map, t * scale);',
       '  #include <tonemapping_fragment>',
       '  #include <colorspace_fragment>',
       '}'].join('\n'),
@@ -189,14 +208,15 @@
     if (!targets) {
       var s = Math.min(2560, renderer.capabilities.maxTextureSize,
         Math.round(window.innerHeight * (window.devicePixelRatio || 1) * [0.7, 0.85, 1, 1.25, 1.5][Math.round(cfg.quality)]));
-      targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: cfg.quality >= 3 ? 4 : 2, type: THREE.HalfFloatType }); });
+      targets = [0, 1].map(function () { return new THREE.WebGLRenderTarget(s, s, { samples: cfg.quality >= 3 ? 4 : (cfg.quality >= 2 ? 2 : 0), type: THREE.HalfFloatType }); });
+      applyScale();
     }
     var now = performance.now();
     fpsCount++; frameNo++;
     if (now - fpsAt >= 1000) { fps = cfg.fps ? Math.round(fpsCount * 1000 / (now - fpsAt)) : 0; fpsCount = 0; fpsAt = now; }
     updateHud(now);
     freezeWorld();
-    var economy = cfg.shadowRate === undefined || cfg.shadowRate > 0.5;
+    autoResolution(now);
 
     var inGame = state === 'playing' || state === 'paused';
     var fov = camera.fov, aspect = camera.aspect, rz = camera.rotation.z, gunX = gunGrp.position.x, gunVisible = gunGrp.visible;
@@ -218,16 +238,12 @@
       // Arma e HUD são filhos da câmera: compensar para terem profundidade.
       gunGrp.position.x = gunX - shift; hud.position.x = -shift;
       hud.visible = true; hud.scale.setScalar(cfg.hud / 100);
-      // Sombras uma vez por par de olhos (no modo econômico, a cada 3 quadros).
-      renderer.shadowMap.autoUpdate = false;
-      renderer.shadowMap.needsUpdate = i === 0 && (!economy || frameNo % 3 === 0 || frameNo < 5);
       // O segundo olho reaproveita as posições já calculadas.
       if (i) { scene.matrixWorldAutoUpdate = false; camera.updateMatrixWorld(true); }
       renderer.setRenderTarget(targets[i]);
       renderer.render(scene, camera);
     }
     hud.visible = false;
-    renderer.shadowMap.autoUpdate = true;
     scene.matrixWorldAutoUpdate = true;
     camera.position.copy(basePos); camera.rotation.z = rz; camera.fov = fov; camera.aspect = aspect; camera.updateProjectionMatrix();
     gunGrp.position.x = gunX; gunGrp.visible = gunVisible;
